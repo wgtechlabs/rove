@@ -2,7 +2,15 @@ import { renderPluginPages } from './plugin-pages.js';
 import { renderPlugins } from './plugins.js';
 
 // User-controlled values only enter textContent or form controls.
-export function mountManage(root, api, run, back, requestAction, onError, agentName = 'Rove') {
+export function mountManage(
+  root,
+  api,
+  run,
+  back,
+  requestAction,
+  onError,
+  agentName = 'Rove',
+) {
   let section = 'skills';
   let state;
   let alive = true;
@@ -189,8 +197,7 @@ export function mountManage(root, api, run, back, requestAction, onError, agentN
   }
   function renderCollection() {
     const descriptions = {
-      skills:
-        `Teach ${agentName} your language, processes, and expectations. Start with a short, specific workflow.`,
+      skills: `Teach ${agentName} your language, processes, and expectations. Start with a short, specific workflow.`,
       servers:
         'Connect remote MCP servers, discover their tools, then approve each proposed call in its conversation.',
       bundles:

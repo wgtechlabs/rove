@@ -236,9 +236,14 @@ export async function createChat(
         !/^[\p{L}\p{N} .,'’_-]{1,40}$/u.test(agentName) ||
         typeof logo !== 'string' ||
         logo.length > 390_000 ||
-        Object.keys(body).some((key) => !['name', 'agentName', 'logo'].includes(key))
+        Object.keys(body).some(
+          (key) => !['name', 'agentName', 'logo'].includes(key),
+        )
       )
-        throw new HttpError(400, 'Choose a valid agent name, company name and logo.');
+        throw new HttpError(
+          400,
+          'Choose a valid agent name, company name and logo.',
+        );
       if (logo) {
         const match =
           /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(

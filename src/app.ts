@@ -30,7 +30,10 @@ const assets: Record<string, [string, string]> = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/brand/icon.svg': ['brand/icon.svg', 'image/svg+xml'],
   '/brand/favicon.svg': ['brand/favicon.svg', 'image/svg+xml'],
-  '/brand/providers/openai.svg': ['brand/providers/openai.svg', 'image/svg+xml'],
+  '/brand/providers/openai.svg': [
+    'brand/providers/openai.svg',
+    'image/svg+xml',
+  ],
   '/brand/favicon.ico': ['brand/favicon.ico', 'image/x-icon'],
   '/brand/apple-touch-icon.png': ['brand/apple-touch-icon.png', 'image/png'],
   '/brand/icon-192.png': ['brand/icon-192.png', 'image/png'],

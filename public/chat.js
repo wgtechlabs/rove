@@ -496,9 +496,17 @@ export function mountChat(main, admin, api, expire, signout) {
 
   function connectedProviders() {
     if (Array.isArray(settings?.providers))
-      return settings.providers.filter((provider) => provider.connected !== false);
+      return settings.providers.filter(
+        (provider) => provider.connected !== false,
+      );
     return settings?.connected
-      ? [{ id: 'chatgpt', name: 'OpenAI', modelsPath: '/api/admin/chatgpt/models' }]
+      ? [
+          {
+            id: 'chatgpt',
+            name: 'OpenAI',
+            modelsPath: '/api/admin/chatgpt/models',
+          },
+        ]
       : [];
   }
 
@@ -529,22 +537,26 @@ export function mountChat(main, admin, api, expire, signout) {
 
   function updateSessionPickerSummary() {
     const providers = connectedProviders();
-    const providerChoice = providers.length > 1
-      ? find('#session-provider').value
-      : current?.provider === 'default'
-        ? 'default'
-        : settings.defaultProvider;
+    const providerChoice =
+      providers.length > 1
+        ? find('#session-provider').value
+        : current?.provider === 'default'
+          ? 'default'
+          : settings.defaultProvider;
     const model = find('#session-model');
     const modelText = model.selectedOptions[0]?.textContent || 'Choose a model';
     const readableModel = modelText.replace(/\s+\([^)]*\)$/, '');
     const reasoning = selectedReasoning();
-    const reasoningText = reasoning === 'default'
-      ? `Default · ${(settings.reasoning || 'medium')[0].toUpperCase()}${(settings.reasoning || 'medium').slice(1)}`
-      : reasoning[0].toUpperCase() + reasoning.slice(1);
-    const providerText = providers.length > 1 && providerChoice !== 'default'
-      ? `${providerFor(providerChoice)?.name || providerChoice} · `
-      : '';
-    find('#session-picker-summary').textContent = `${providerText}${readableModel} · ${reasoningText}`;
+    const reasoningText =
+      reasoning === 'default'
+        ? `Default · ${(settings.reasoning || 'medium')[0].toUpperCase()}${(settings.reasoning || 'medium').slice(1)}`
+        : reasoning[0].toUpperCase() + reasoning.slice(1);
+    const providerText =
+      providers.length > 1 && providerChoice !== 'default'
+        ? `${providerFor(providerChoice)?.name || providerChoice} · `
+        : '';
+    find('#session-picker-summary').textContent =
+      `${providerText}${readableModel} · ${reasoningText}`;
   }
 
   async function renderSessionModelControls() {
@@ -574,9 +586,10 @@ export function mountChat(main, admin, api, expire, signout) {
       providerSelect.append(option);
     }
     providerSelect.value = current.provider || 'default';
-    const resolvedProvider = providerSelect.value === 'default'
-      ? settings.defaultProvider
-      : providerSelect.value;
+    const resolvedProvider =
+      providerSelect.value === 'default'
+        ? settings.defaultProvider
+        : providerSelect.value;
     const model = find('#session-model');
     model.replaceChildren();
     const inherited = document.createElement('option');
@@ -598,8 +611,13 @@ export function mountChat(main, admin, api, expire, signout) {
       }
     } catch {}
     model.value = current.provider === 'default' ? '' : current.model || '';
-    for (const option of find('#session-reasoning-options').querySelectorAll('[data-reasoning]'))
-      option.setAttribute('aria-pressed', String(option.dataset.reasoning === (current.reasoning || 'default')));
+    for (const option of find('#session-reasoning-options').querySelectorAll(
+      '[data-reasoning]',
+    ))
+      option.setAttribute(
+        'aria-pressed',
+        String(option.dataset.reasoning === (current.reasoning || 'default')),
+      );
     updateSessionPickerSummary();
     trigger.disabled = busy;
   }
@@ -607,15 +625,17 @@ export function mountChat(main, admin, api, expire, signout) {
   async function persistSessionControls() {
     if (!current) return;
     const providers = connectedProviders();
-    const providerSelection = providers.length > 1
-      ? find('#session-provider').value
-      : find('#session-model').value
-        ? settings.defaultProvider
-        : 'default';
+    const providerSelection =
+      providers.length > 1
+        ? find('#session-provider').value
+        : find('#session-model').value
+          ? settings.defaultProvider
+          : 'default';
     let model = find('#session-model').value;
-    const chosenProvider = providerSelection === 'default' && model
-      ? settings.defaultProvider
-      : providerSelection;
+    const chosenProvider =
+      providerSelection === 'default' && model
+        ? settings.defaultProvider
+        : providerSelection;
     if (chosenProvider !== 'default' && !model)
       model = await loadModels(chosenProvider, settings.model);
     const result = await api(
@@ -643,14 +663,19 @@ export function mountChat(main, admin, api, expire, signout) {
 
   find('#session-picker-trigger').onclick = () =>
     setSessionPickerOpen(find('#session-picker-popover').hidden, true);
-  find('#session-picker-close').onclick = () => setSessionPickerOpen(false, true);
+  find('#session-picker-close').onclick = () =>
+    setSessionPickerOpen(false, true);
   find('#session-picker').addEventListener('click', (event) => {
-    if (!find('#session-picker-popover').hidden && event.target === find('#session-picker'))
+    if (
+      !find('#session-picker-popover').hidden &&
+      event.target === find('#session-picker')
+    )
       setSessionPickerOpen(false);
   });
   document.addEventListener('click', (event) => {
     const picker = find('#session-picker');
-    if (!picker.hidden && !picker.contains(event.target)) setSessionPickerOpen(false);
+    if (!picker.hidden && !picker.contains(event.target))
+      setSessionPickerOpen(false);
   });
   main.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !find('#session-picker-popover').hidden) {
@@ -668,7 +693,9 @@ export function mountChat(main, admin, api, expire, signout) {
   find('#session-reasoning-options').onclick = (event) => {
     const button = event.target.closest('[data-reasoning]');
     if (!button || busy) return;
-    for (const option of find('#session-reasoning-options').querySelectorAll('[data-reasoning]'))
+    for (const option of find('#session-reasoning-options').querySelectorAll(
+      '[data-reasoning]',
+    ))
       option.setAttribute('aria-pressed', String(option === button));
     updateSessionPickerSummary();
     run(async () => persistSessionControls());
@@ -744,8 +771,7 @@ export function mountChat(main, admin, api, expire, signout) {
       if (!aips.length) {
         const empty = document.createElement('p');
         empty.className = 'hint';
-        empty.textContent =
-          `No proposals in this conversation. Connect GitHub in Customize ${agentName}, then ask ${agentName} to draft an AIP.`;
+        empty.textContent = `No proposals in this conversation. Connect GitHub in Customize ${agentName}, then ask ${agentName} to draft an AIP.`;
         list.append(empty);
       }
       for (const aip of aips) {
@@ -936,7 +962,8 @@ export function mountChat(main, admin, api, expire, signout) {
       return;
     }
     if (file.size > 280 * 1024) {
-      find('#branding-status').textContent = 'Choose an image smaller than 280 KB.';
+      find('#branding-status').textContent =
+        'Choose an image smaller than 280 KB.';
       event.currentTarget.value = '';
       return;
     }

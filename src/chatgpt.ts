@@ -104,13 +104,19 @@ async function verifyIdToken(
   signal: AbortSignal,
 ): Promise<{ subject: string; email: string; name: string }> {
   const parts = token.split('.');
-  if (parts.length !== 3)
+  const [encodedHeader, encodedClaims, encodedSignature] = parts;
+  if (
+    parts.length !== 3 ||
+    !encodedHeader ||
+    !encodedClaims ||
+    !encodedSignature
+  )
     throw new HttpError(502, 'ChatGPT sign-in returned an invalid identity.');
   let header: Record<string, unknown>;
   let claims: Record<string, unknown>;
   try {
-    header = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString());
-    claims = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString());
+    header = JSON.parse(Buffer.from(encodedHeader, 'base64url').toString());
+    claims = JSON.parse(Buffer.from(encodedClaims, 'base64url').toString());
   } catch {
     throw new HttpError(502, 'ChatGPT sign-in returned an invalid identity.');
   }
@@ -148,11 +154,11 @@ async function verifyIdToken(
   let valid = false;
   try {
     const verifier = createVerify('RSA-SHA256');
-    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.update(`${encodedHeader}.${encodedClaims}`);
     verifier.end();
     valid = verifier.verify(
       createPublicKey({ key: jwk, format: 'jwk' }),
-      Buffer.from(parts[2]!, 'base64url'),
+      Buffer.from(encodedSignature, 'base64url'),
     );
   } catch {
     valid = false;
