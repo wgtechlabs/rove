@@ -20,11 +20,11 @@ supplies the knowledge, policies and workflows.
 > Offline User Plugin tools, dashboard actions and pages are implemented.
 > Live Railway containment and template installation still need validation.
 > Installable channels currently support a signed JSON protocol; provider-specific plugins are separate work.
-> Bring your own provider and integration credentials. Live compatibility depends
-> on your provider and installed integrations.
+> ChatGPT subscription sign-in powers local model requests; provider credentials
+> are configured separately.
 
 [Quick start](#quick-start) · [Railway](#deploy-on-railway) ·
-[Connect a model](#connect-a-model) · [Development](#development)
+[Provider setup](#provider-setup) · [Development](#development)
 
 ## What’s ready
 
@@ -34,7 +34,8 @@ supplies the knowledge, policies and workflows.
 | Protected first-admin setup, sign-in and account recovery | Available |
 | PostgreSQL storage, pgvector readiness, Redis runtime state and Docker configuration | Available |
 | AI web chat with saved conversations, archive and retention | Available |
-| Web configuration for model connection and system instructions | Available |
+| ChatGPT subscription sign-in for local model requests | Preview; local-only |
+| Provider, model and reasoning defaults with per-chat overrides | Available |
 | Optional Slack channel, activated from the web interface | Implemented |
 | Installable signed JSON channel gateway | Implemented; provider plugins are separate |
 | Web configuration for tools, MCP servers, plugins and skills | Implemented |
@@ -44,21 +45,19 @@ supplies the knowledge, policies and workflows.
 | Railway Sandbox execution | Implemented with per-call isolation checks; live compatibility unverified |
 
 The MVP starts with one company and one administrator per deployment. Web setup
-requires no Slack or AI-provider credentials. A Rove CLI, Discord and Telegram
-are outside the MVP. See [PRODUCT.md](PRODUCT.md) for the product direction.
+requires no Slack or integration credentials. Connect ChatGPT before chat can use a model. A Rove CLI, Discord and Telegram are outside the MVP. See
+[PRODUCT.md](PRODUCT.md) for the product direction.
 
 ## Quick start
 
-Install **Node.js 24** and **Bun 1.3.10**. Bun manages dependencies and scripts;
-Node runs the server and integration tests. Run **PostgreSQL 18 with pgvector**
-and **Redis 8.2** locally using Docker Compose:
+Install Docker Desktop, then run Rove and its PostgreSQL 18 with pgvector and
+Redis 8.2 dependencies together with Docker Compose. You do not need to install
+Node.js or Bun to run the local app.
 
 ```sh
 git clone https://github.com/wgtechlabs/rove.git
 cd rove
-bun install --frozen-lockfile
 cp .env.example .env
-docker compose up -d --wait postgres redis
 ```
 
 Generate **two different secrets**, each at least 32 characters, and save them as
@@ -66,7 +65,7 @@ Generate **two different secrets**, each at least 32 characters, and save them a
 this command once for each value:
 
 ```sh
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+openssl rand -hex 32
 ```
 
 The example connects to PostgreSQL on `127.0.0.1:54329` and Redis on
@@ -78,20 +77,25 @@ Custom Compose `REDIS_PASSWORD` values must contain only letters, numbers, `.`,
 rejects other characters at startup. This restriction applies only to the local
 Compose stack; hosted deployments use their provider's connection URL.
 
-Build and start Rove:
+Build and start the complete local stack:
 
 ```sh
-bun run build
-node --env-file=.env dist/src/server.js
+docker compose up -d --build --wait
 ```
 
 Open [localhost:3000](http://localhost:3000), enter your setup secret and create
 the administrator account. Save the one-time recovery key in a password manager,
 then sign in.
 
-After setup, remove `ROVE_SETUP_SECRET` from `.env` and restart. The database
-keeps setup closed. Keep `BETTER_AUTH_SECRET` stable across restarts. Then
-[connect a model](#connect-a-model) from the web interface.
+After setup, remove `ROVE_SETUP_SECRET` from `.env` and recreate the app
+container so setup stays closed:
+
+```sh
+docker compose up -d --force-recreate rove
+```
+
+Keep `BETTER_AUTH_SECRET` stable across restarts. Then connect a model provider
+from **Settings** in the web interface.
 
 ## Deploy on Railway
 
@@ -136,50 +140,59 @@ follow the [storage upgrade guidance](docs/railway-template.md#storage-upgrades)
 before changing application or database versions.
 The vector extension is enabled for future use; semantic retrieval is not included.
 
-### Run with Docker locally
+### Docker commands
 
-Prepare `.env` using the quick start above, then run all three services:
+The Quick Start command builds and starts Rove, PostgreSQL and Redis together.
+To rebuild after changing the app, run:
 
 ```sh
-docker compose --profile app up -d --build --wait
+docker compose up -d --build --wait
 ```
 
 Open [localhost:3000](http://localhost:3000). The app uses private Compose service
 addresses; PostgreSQL and Redis data survive app recreation in named volumes.
 `docker compose down` stops the stack and retains those volumes. Removing volumes
-with `docker compose down -v` deletes the stored data. Secrets and old local
-databases are excluded from the image. A published image is not required.
+with `docker compose down -v` deletes the stored data. Secrets and local data are
+excluded from the image. A published image is not required.
 
 PostgreSQL 18 uses a separate named volume from the previous PostgreSQL 17
 development stack. Existing data is not upgraded or imported automatically.
 Preserve the old volume and use PostgreSQL's dump/restore process to move data.
 
-## Connect a model
+## Provider setup
 
-1. Sign in and open **Model settings**.
-2. Enter the provider’s API base URL (for example, `https://api.openai.com/v1`),
-   an exact model ID available to your account, and your API key. Rove appends
-   `/chat/completions` to the base URL. Hosted endpoints require HTTPS; HTTP is
-   accepted only on loopback for local development.
-3. Optionally add system instructions describing how Rove should respond.
-4. Save settings, return to chat and send a message. Saving validates the settings;
-   the first reply verifies the provider connection.
+Open **Settings** to connect ChatGPT and choose the default model and reasoning
+level for new chats. Each conversation can keep **Default** or override those
+choices from the composer picker. **Default** follows the latest
+Rove settings.
 
-The endpoint must support OpenAI-compatible Chat Completions with text messages,
-`stream: false` and `max_completion_tokens`. Replies are limited to 2,048 tokens
-(including reasoning where the provider uses it). Provider billing and available
-models come from your own account. Connected tools also require compatible
-function calling. Native Anthropic, file uploads and streaming are outside this MVP.
+### ChatGPT subscription
 
-Your API key stays on the server, encrypted in PostgreSQL using a key derived from
-`BETTER_AUTH_SECRET`; it is never returned by the settings API. Leave the key
-field blank to retain it. Changing the endpoint requires a new key. **Disconnect
-model** removes the active key while keeping conversations. If the authentication
-secret changes, re-enter the provider key. Protect database backups and the
-application secret together; conversations themselves are stored as plain text.
+1. Run Rove locally at `http://localhost:3000` (or configure `ROVE_URL` and
+   `PORT` to use another local port), sign in to Rove, then open **Settings**.
+2. Select **Continue with ChatGPT** and authorize Rove in the browser. The
+   subscription sign-in callback is available only over local loopback for now;
+   hosted Railway deployments cannot use this flow yet.
+3. Choose a default model available to your ChatGPT account, set the reasoning
+   level, optionally add system instructions, then save defaults.
 
-Messages and system instructions are sent to your chosen provider. Completed
-exchanges are saved in PostgreSQL and survive restarts. A failed reply leaves the draft
+Rove uses your ChatGPT plan through Sign in with ChatGPT and the OpenAI Responses
+API. No OpenAI API key or API billing setup is used for model requests. Models
+are loaded from the signed-in account. The integration requests text responses
+and Rove tool calls; images, audio, and hosted OpenAI tools are not supported by
+this local preview.
+
+OAuth access and refresh tokens are encrypted in PostgreSQL using a key derived
+from `BETTER_AUTH_SECRET`; tokens are never returned by the settings API. The
+old model API-key fields are dropped during startup migration. **Disconnect
+model** clears the saved ChatGPT credentials and selected model while keeping
+conversations. If `BETTER_AUTH_SECRET` changes, reconnect ChatGPT. Protect
+database backups and the application secret together; conversations themselves
+are stored as plain text. API credentials for integrations such as Slack,
+GitHub, MCP servers, or plugins remain separate settings.
+
+Model requests go through the selected ChatGPT account.
+Completed exchanges are saved in PostgreSQL and survive restarts. A failed reply leaves the draft
 available to retry. Pending actions and completed tool results are persisted so
 approvals survive reloads and interrupted replies can continue without repeating actions. Rove waits up to 60
 seconds for a reply and cancels pending requests on shutdown with a retryable
@@ -376,9 +389,9 @@ Start the local dependencies with `docker compose up -d --wait postgres redis`
 before running tests. Tests use real PostgreSQL with pgvector, Redis and Better Auth
 sessions with dummy credentials, covering
 setup races, authorization, recovery, session revocation, restarts and limits.
-Chat tests exercise a local HTTP provider to verify request compatibility,
-encrypted configuration, saved history, retries and failure handling. They do not
-call a live model or prove compatibility with every provider. Tool-loop tests cover
+Chat tests cover saved history, retries and failure handling. The ChatGPT OAuth
+flow and subscription-backed Responses requests still need integration coverage.
+Tool-loop tests cover
 restart/crash recovery and approval replay. MCP tests use real local HTTP/SSE
 servers; Slack and GitHub tests use controlled API boundaries. These do not prove
 your live Slack installation, GitHub token, or hosted MCP server configuration.

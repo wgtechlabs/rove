@@ -33,6 +33,7 @@ export async function createRuntimeState(config: Config) {
     disableOfflineQueue: true,
   });
   const controller = new AbortController();
+  const ownershipLost = new AbortController();
   const ownerKey = `${config.redisPrefix}:owner`;
   const turnKey = `${config.redisPrefix}:turn`;
   const token = randomUUID();
@@ -42,9 +43,12 @@ export async function createRuntimeState(config: Config) {
   let checking = false;
 
   function lost() {
-    controller.abort(
-      new HttpError(503, 'Runtime ownership was lost. Restart Rove.'),
+    const reason = new HttpError(
+      503,
+      'Runtime ownership was lost. Restart Rove.',
     );
+    controller.abort(reason);
+    ownershipLost.abort(reason);
     if (timer) clearInterval(timer);
   }
   client.on('error', lost);
@@ -128,6 +132,7 @@ export async function createRuntimeState(config: Config) {
   timer.unref();
 
   return {
+    ownershipLost: ownershipLost.signal,
     signal: controller.signal,
     assertOwned,
     health: assertOwned,

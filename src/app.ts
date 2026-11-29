@@ -16,7 +16,9 @@ export const MAX_BODY = 32768;
 // Plugin settings, secret bindings and channel allowlists can exceed the chat
 // envelope, including JSON escaping. Keep the larger bound on this route only.
 export function requestBodyLimit(path: string) {
-  return path === '/api/admin/plugins/configure' ? 512 * 1024 : MAX_BODY;
+  return ['/api/admin/plugins/configure', '/api/admin/branding'].includes(path)
+    ? 512 * 1024
+    : MAX_BODY;
 }
 const assets: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -28,6 +30,7 @@ const assets: Record<string, [string, string]> = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/brand/icon.svg': ['brand/icon.svg', 'image/svg+xml'],
   '/brand/favicon.svg': ['brand/favicon.svg', 'image/svg+xml'],
+  '/brand/providers/openai.svg': ['brand/providers/openai.svg', 'image/svg+xml'],
   '/brand/favicon.ico': ['brand/favicon.ico', 'image/x-icon'],
   '/brand/apple-touch-icon.png': ['brand/apple-touch-icon.png', 'image/png'],
   '/brand/icon-192.png': ['brand/icon-192.png', 'image/png'],
@@ -153,9 +156,67 @@ export async function createApplication(
     throw error;
   }
   const json = (body: unknown, status = 200) => Response.json(body, { status });
+  function eventStream(
+    run: (onText: (delta: string) => void) => Promise<unknown>,
+  ) {
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const write = (event: string, value: unknown) => {
+          if (cancelled) return;
+          try {
+            controller.enqueue(
+              encoder.encode(
+                `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`,
+              ),
+            );
+          } catch {
+            cancelled = true;
+          }
+        };
+        void run((delta) => write('delta', { text: delta }))
+          .then((result) => write('done', result))
+          .catch((error) => {
+            if (!(error instanceof HttpError))
+              console.error('Rove streamed response failed.');
+            write('error', {
+              status: error instanceof HttpError ? error.status : 500,
+              message:
+                error instanceof HttpError
+                  ? error.message
+                  : 'Something went wrong. Try again.',
+            });
+          })
+          .finally(() => {
+            if (!cancelled) controller.close();
+          });
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return new Response(body, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  }
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (request.method === 'GET' && path === '/auth/callback') {
+      const target = new URL('/', config.baseURL);
+      try {
+        await chat.chatgpt.completeSignIn(url.searchParams);
+        target.searchParams.set('chatgpt', 'connected');
+      } catch {
+        target.searchParams.set('chatgpt', 'failed');
+      }
+      return Response.redirect(target, 303);
+    }
     if (path.startsWith('/api/')) await config.state.assertOwned();
     const channelRoute = /^\/api\/channels\/([a-f0-9-]{36})\/events$/.exec(
       path,
@@ -225,6 +286,8 @@ export async function createApplication(
           return json({ aips: await aips.list(`web:${aipRoute[1]}`) });
         }
         if (path === '/api/admin/settings') return json(await chat.settings());
+        if (path === '/api/admin/chatgpt/models')
+          return json(await chat.chatgpt.models());
         if (path === '/api/admin/conversations') {
           const state = url.searchParams.get('state') ?? 'active';
           if (state !== 'active' && state !== 'archived' && state !== 'all')
@@ -294,6 +357,8 @@ export async function createApplication(
       if (path === '/api/admin/slack') return json(await slack.save(values));
       if (path === '/api/admin/github')
         return json(await aips.saveSettings(values));
+      if (path === '/api/admin/chatgpt/start')
+        return json(await chat.chatgpt.startSignIn());
       const archiveRoute =
         /^\/api\/admin\/conversations\/([a-f0-9-]{36})\/archive$/.exec(path);
       if (archiveRoute?.[1])
@@ -308,16 +373,41 @@ export async function createApplication(
         return json(await chat.requestAction(actionRoute[1], values));
       if (path === '/api/admin/settings')
         return json(await chat.saveSettings(body as Record<string, unknown>));
+      if (path === '/api/admin/branding')
+        return json(await chat.saveBranding(body as Record<string, unknown>));
       if (path === '/api/admin/settings/disconnect')
         return json(await chat.disconnect());
       if (path === '/api/admin/conversations')
         return json(await chat.create(), 201);
+      const conversationSettingsRoute =
+        /^\/api\/admin\/conversations\/([a-f0-9-]{36})\/settings$/.exec(path);
+      if (conversationSettingsRoute?.[1])
+        return json(
+          await chat.saveConversationSettings(
+            conversationSettingsRoute[1],
+            body as Record<string, unknown>,
+          ),
+        );
       const messageRoute =
         /^\/api\/admin\/conversations\/([a-f0-9-]{36})\/messages$/.exec(path);
-      if (messageRoute?.[1])
+      const messageConversationId = messageRoute?.[1];
+      if (messageConversationId) {
+        if (request.headers.get('accept')?.includes('text/event-stream'))
+          return eventStream((onText) =>
+            chat.send(
+              messageConversationId,
+              body as Record<string, unknown>,
+              'web',
+              onText,
+            ),
+          );
         return json(
-          await chat.send(messageRoute[1], body as Record<string, unknown>),
+          await chat.send(
+            messageConversationId,
+            body as Record<string, unknown>,
+          ),
         );
+      }
       if (
         path === '/api/setup' ||
         path === '/api/recover' ||
@@ -365,6 +455,7 @@ export async function createApplication(
   let closing: Promise<void> | undefined;
   return {
     cancelPending,
+    ownershipLost: config.state.ownershipLost,
     close() {
       closing ??= (async () => {
         cancelPending();
@@ -395,7 +486,7 @@ export async function createApplication(
       response.headers.set('Referrer-Policy', 'no-referrer');
       response.headers.set(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
       );
       if (config.baseURL.startsWith('https:'))
         response.headers.set('Strict-Transport-Security', 'max-age=31536000');

@@ -1,28 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { type AgentTools, createAgent } from './agent.js';
 import { HttpError, textField } from './auth.js';
+import { createChatGPT } from './chatgpt.js';
 import {
   createConversationRetention,
   type VisibilityResolver,
 } from './conversation-retention.js';
 import type { Sql } from './database.js';
-import {
-  type Message,
-  type ProviderSettings,
-  providerURL,
-} from './provider.js';
+import type { Message, ProviderSettings } from './provider.js';
 import type { RuntimeConfig } from './runtime.js';
 import {
   RuntimeBusyError as ChatBusyError,
   type TurnMetadata,
 } from './runtime-state.js';
-import { createSecrets } from './secrets.js';
 
 export { RuntimeBusyError as ChatBusyError } from './runtime-state.js';
 
 const requestIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 export async function createChat(
   config: RuntimeConfig,
   tools: AgentTools = {
@@ -36,11 +31,29 @@ export async function createChat(
   await db.migrate(`
     CREATE TABLE IF NOT EXISTS rove_model (
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-      base_url TEXT NOT NULL, model TEXT NOT NULL, system_prompt TEXT NOT NULL, api_key TEXT NOT NULL
+      provider TEXT NOT NULL DEFAULT 'chatgpt', model TEXT NOT NULL DEFAULT '',
+      reasoning TEXT NOT NULL DEFAULT 'medium', system_prompt TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS rove_branding (
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+      agent_name TEXT NOT NULL DEFAULT 'Rove',
+      name TEXT NOT NULL DEFAULT 'Rove', logo TEXT NOT NULL DEFAULT ''
+    );
+    ALTER TABLE rove_branding ADD COLUMN IF NOT EXISTS agent_name TEXT NOT NULL DEFAULT 'Rove';
+    INSERT INTO rove_branding(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING;
+    ALTER TABLE rove_model ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'chatgpt';
+    ALTER TABLE rove_model ADD COLUMN IF NOT EXISTS reasoning TEXT NOT NULL DEFAULT 'medium';
+    INSERT INTO rove_model(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING;
+    ALTER TABLE rove_model DROP COLUMN IF EXISTS base_url;
+    ALTER TABLE rove_model DROP COLUMN IF EXISTS api_key;
     CREATE TABLE IF NOT EXISTS rove_conversation (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at BIGINT NOT NULL, scope TEXT NOT NULL DEFAULT 'web'
     );
+    ALTER TABLE rove_conversation ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'default';
+    ALTER TABLE rove_conversation ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT '';
+    ALTER TABLE rove_conversation ADD COLUMN IF NOT EXISTS reasoning TEXT NOT NULL DEFAULT 'default';
+    UPDATE rove_model SET provider='chatgpt',model='' WHERE singleton=1 AND provider='ollama';
+    UPDATE rove_conversation SET provider='default',model='' WHERE provider='ollama';
     CREATE TABLE IF NOT EXISTS rove_exchange (
       sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       request_id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES rove_conversation(id),
@@ -48,7 +61,7 @@ export async function createChat(
     );`);
   const agent = await createAgent(config, tools);
   const purgeTranscripts = await createConversationRetention(config);
-  const { encrypt, decrypt } = createSecrets(config.authSecret);
+  const chatgpt = await createChatGPT(config, db);
   let stopping = false;
   let active: AbortController | undefined;
   const pending = new Set<Promise<unknown>>();
@@ -85,64 +98,244 @@ export async function createChat(
   }
   const saved = () => db.get('SELECT * FROM rove_model WHERE singleton=1');
   async function settings() {
-    const row = await saved();
+    const [oauth, row, branding] = await Promise.all([
+      chatgpt.settings(),
+      saved(),
+      db.get<{ name: string; logo: string; agent_name: string }>(
+        'SELECT name,logo,agent_name FROM rove_branding WHERE singleton=1',
+      ),
+    ]);
     return {
-      baseURL: row ? String(row.base_url) : 'https://api.openai.com/v1',
-      model: row ? String(row.model) : '',
-      systemPrompt: row ? String(row.system_prompt) : '',
-      configured: Boolean(row?.api_key),
+      ...oauth,
+      providers: oauth.connected
+        ? [
+            {
+              id: 'chatgpt',
+              name: 'OpenAI',
+              modelsPath: '/api/admin/chatgpt/models',
+            },
+          ]
+        : [],
+      defaultProvider: String(row?.provider ?? 'chatgpt'),
+      model: String(row?.model ?? ''),
+      reasoning: String(row?.reasoning ?? 'medium'),
+      systemPrompt: String(row?.system_prompt ?? ''),
+      brandName: String(branding?.name ?? 'Rove'),
+      brandLogo: String(branding?.logo ?? ''),
+      agentName: String(branding?.agent_name ?? 'Rove'),
+      configured: oauth.connected,
     };
   }
-  async function provider(): Promise<ProviderSettings> {
-    const row = await saved();
-    if (!row?.api_key)
+  async function provider(id: string): Promise<ProviderSettings> {
+    const [defaults, conversation, branding] = await Promise.all([
+      saved(),
+      db.get<{ provider: string; model: string; reasoning: string }>(
+        'SELECT provider,model,reasoning FROM rove_conversation WHERE id=$1',
+        [id],
+      ),
+      db.get<{ agent_name: string }>(
+        'SELECT agent_name FROM rove_branding WHERE singleton=1',
+      ),
+    ]);
+    if (!defaults || !conversation)
       throw new HttpError(
         409,
-        'Connect a model in settings before sending a message.',
+        'Choose a default provider and model in Rove settings before sending a message.',
+      );
+    const providerChoice =
+      conversation.provider === 'default'
+        ? String(defaults.provider)
+        : conversation.provider;
+    if (providerChoice !== 'chatgpt')
+      throw new HttpError(409, 'Choose a provider for this conversation.');
+    const model =
+      conversation.provider === 'default'
+        ? String(defaults.model)
+        : conversation.model;
+    const reasoning =
+      conversation.reasoning === 'default'
+        ? String(defaults.reasoning)
+        : conversation.reasoning;
+    if (!model)
+      throw new HttpError(409, 'Choose a model for this conversation.');
+    if (providerChoice === 'chatgpt' && !(await chatgpt.settings()).connected)
+      throw new HttpError(
+        409,
+        'Connect ChatGPT in Rove settings before using it.',
       );
     return {
-      baseURL: String(row.base_url),
-      model: String(row.model),
-      systemPrompt: String(row.system_prompt),
-      apiKey: decrypt(String(row.api_key)),
+      provider: providerChoice,
+      model,
+      systemPrompt: [
+        String(defaults.system_prompt),
+        `The assistant's name is ${JSON.stringify(String(branding?.agent_name ?? 'Rove'))}. Use that name when referring to yourself.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      reasoning: ['low', 'medium', 'high'].includes(reasoning)
+        ? (reasoning as ProviderSettings['reasoning'])
+        : 'medium',
+      ...(providerChoice === 'chatgpt'
+        ? { accessToken: chatgpt.accessToken }
+        : {}),
     };
   }
   function saveSettings(body: Record<string, unknown>) {
     return work({ kind: 'settings' }, async () => {
-      const baseURL = providerURL(textField(body, 'baseURL', 1, 500).trim());
+      const providerChoice = body.provider;
       const model = textField(body, 'model', 1, 100).trim();
       const systemPrompt = textField(body, 'systemPrompt', 0, 2000);
-      const apiKey =
-        body.apiKey === undefined
-          ? ''
-          : textField(body, 'apiKey', 0, 1000).trim();
-      if (!model || /[\r\n]/.test(apiKey))
-        throw new HttpError(400, 'Enter a model name and a valid API key.');
-      const row = await saved();
-      if (!apiKey && (!row?.api_key || row.base_url !== baseURL))
+      const reasoning = body.reasoning;
+      if (
+        providerChoice !== 'chatgpt' ||
+        !['low', 'medium', 'high'].includes(String(reasoning)) ||
+        Object.keys(body).some(
+          (key) =>
+            !['provider', 'model', 'reasoning', 'systemPrompt'].includes(key),
+        )
+      )
         throw new HttpError(
           400,
-          'Enter an API key for this provider. Changing the endpoint requires a new key.',
+          'Choose a provider, model, reasoning level and system instructions.',
         );
+      if (providerChoice === 'chatgpt') {
+        if (!(await chatgpt.settings()).connected)
+          throw new HttpError(
+            409,
+            'Connect ChatGPT before choosing it as the default provider.',
+          );
+        const available = await chatgpt.models();
+        if (!available.some((item) => item.slug === model))
+          throw new HttpError(
+            400,
+            'Choose a model available to your ChatGPT account.',
+          );
+      }
       await state.assertOwned();
       await db.run(
-        `INSERT INTO rove_model VALUES(1,$1,$2,$3,$4)
-        ON CONFLICT(singleton) DO UPDATE SET base_url=excluded.base_url, model=excluded.model,
-        system_prompt=excluded.system_prompt, api_key=excluded.api_key`,
-        [
-          baseURL,
-          model,
-          systemPrompt,
-          apiKey ? encrypt(apiKey) : String(row?.api_key),
-        ],
+        `INSERT INTO rove_model(singleton,provider,model,reasoning,system_prompt) VALUES(1,$1,$2,$3,$4)
+        ON CONFLICT(singleton) DO UPDATE SET provider=excluded.provider,model=excluded.model,
+        reasoning=excluded.reasoning,system_prompt=excluded.system_prompt`,
+        [providerChoice, model, reasoning, systemPrompt],
       );
       return settings();
+    });
+  }
+  function saveBranding(body: Record<string, unknown>) {
+    return work({ kind: 'settings' }, async () => {
+      const name = textField(body, 'name', 0, 60).trim() || 'Rove';
+      const current = await db.get<{ agent_name: string }>(
+        'SELECT agent_name FROM rove_branding WHERE singleton=1',
+      );
+      const agentName =
+        body.agentName === undefined
+          ? String(current?.agent_name ?? 'Rove')
+          : textField(body, 'agentName', 1, 40).trim();
+      const logo = body.logo;
+      if (
+        !/^[\p{L}\p{N} .,'’_-]{1,40}$/u.test(agentName) ||
+        typeof logo !== 'string' ||
+        logo.length > 390_000 ||
+        Object.keys(body).some((key) => !['name', 'agentName', 'logo'].includes(key))
+      )
+        throw new HttpError(400, 'Choose a valid agent name, company name and logo.');
+      if (logo) {
+        const match =
+          /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+            logo,
+          );
+        if (!match?.[1] || !match[2])
+          throw new HttpError(400, 'Use a PNG, JPEG or WebP logo.');
+        const bytes = Buffer.from(match[2], 'base64');
+        const valid =
+          (match[1] === 'png' &&
+            bytes
+              .subarray(0, 8)
+              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) ||
+          (match[1] === 'jpeg' &&
+            bytes[0] === 255 &&
+            bytes[1] === 216 &&
+            bytes[2] === 255) ||
+          (match[1] === 'webp' &&
+            bytes.toString('ascii', 0, 4) === 'RIFF' &&
+            bytes.toString('ascii', 8, 12) === 'WEBP');
+        if (!valid) throw new HttpError(400, 'The logo file is invalid.');
+      }
+      await state.assertOwned();
+      await db.run(
+        `INSERT INTO rove_branding(singleton,name,logo,agent_name) VALUES(1,$1,$2,$3)
+        ON CONFLICT(singleton) DO UPDATE SET name=excluded.name,logo=excluded.logo,agent_name=excluded.agent_name`,
+        [name, logo, agentName],
+      );
+      return settings();
+    });
+  }
+  function saveConversationSettings(
+    id: string,
+    body: Record<string, unknown>,
+    scope = 'web',
+  ) {
+    return work({ kind: 'settings' }, async () => {
+      const providerChoice = body.provider;
+      const model = body.model;
+      const reasoning = body.reasoning;
+      if (
+        !['default', 'chatgpt'].includes(String(providerChoice)) ||
+        typeof model !== 'string' ||
+        model.length > 100 ||
+        !['default', 'low', 'medium', 'high'].includes(String(reasoning)) ||
+        Object.keys(body).some(
+          (key) => !['provider', 'model', 'reasoning'].includes(key),
+        )
+      )
+        throw new HttpError(
+          400,
+          'Choose a provider, model and reasoning level.',
+        );
+      if (providerChoice === 'chatgpt') {
+        if (!(await chatgpt.settings()).connected)
+          throw new HttpError(
+            409,
+            'Connect ChatGPT in Rove settings before using it.',
+          );
+        if (!(await chatgpt.models()).some((item) => item.slug === model))
+          throw new HttpError(
+            400,
+            'Choose a model available to your ChatGPT account.',
+          );
+      }
+      await state.assertOwned();
+      if (
+        await db.get(
+          "SELECT 1 FROM rove_run WHERE conversation=$1 AND scope=$2 AND status IS DISTINCT FROM 'done' AND NOT expired LIMIT 1",
+          [id, `${scope}:${id}`],
+        )
+      )
+        throw new HttpError(
+          409,
+          'Finish or cancel the current turn before changing its model.',
+        );
+      const updated = await db.run(
+        'UPDATE rove_conversation SET provider=$1,model=$2,reasoning=$3 WHERE id=$4 AND scope=$5',
+        [
+          providerChoice,
+          providerChoice === 'default' ? '' : model,
+          reasoning,
+          id,
+          scope,
+        ],
+      );
+      if (!updated) throw new HttpError(404, 'Conversation not found.');
+      return get(id, scope);
     });
   }
   function disconnect() {
     return work({ kind: 'settings' }, async () => {
       await state.assertOwned();
-      await db.run("UPDATE rove_model SET api_key='' WHERE singleton=1");
+      await db.run(
+        "UPDATE rove_model SET model='' WHERE singleton=1 AND provider='chatgpt'",
+      );
+      await chatgpt.disconnect();
       return settings();
     });
   }
@@ -342,7 +535,7 @@ export async function createChat(
         await persist(id, run.id, run.prompt, run.answer || '');
     }
     const row = await db.get(
-      'SELECT id,title,updated_at AS "updatedAt",archived_at AS "archivedAt",last_activity_at AS "lastActivityAt",expired_at AS "expiredAt" FROM rove_conversation WHERE id=$1 AND scope=$2',
+      'SELECT id,title,updated_at AS "updatedAt",archived_at AS "archivedAt",last_activity_at AS "lastActivityAt",expired_at AS "expiredAt",provider,model,reasoning FROM rove_conversation WHERE id=$1 AND scope=$2',
       [id, scope],
     );
     if (!row) throw new HttpError(404, 'Conversation not found.');
@@ -356,6 +549,9 @@ export async function createChat(
       archivedAt: row.archivedAt === null ? null : Number(row.archivedAt),
       lastActivityAt: Number(row.lastActivityAt),
       expiredAt: row.expiredAt === null ? null : Number(row.expiredAt),
+      provider: String(row.provider),
+      model: String(row.model),
+      reasoning: String(row.reasoning),
       messages: pending
         ? [...messages, { role: 'user' as const, content: pending.prompt }]
         : messages,
@@ -374,6 +570,7 @@ export async function createChat(
     id: string,
     body: Record<string, unknown>,
     scope = 'web',
+    onText?: (delta: string) => void,
   ) {
     const content = textField(body, 'content', 1, 4000).trim();
     const requestId = textField(body, 'requestId', 36, 36);
@@ -414,7 +611,7 @@ export async function createChat(
             409,
             'This conversation has reached 100 replies. Start a new conversation.',
           );
-        const model = await provider();
+        const model = await provider(id);
         const history = (await readMessages(id, actionRequests)).slice(-40);
         while (
           history.reduce(
@@ -433,6 +630,7 @@ export async function createChat(
           model,
           signal,
           (tx) => acceptInput(tx, id),
+          onText,
         );
         if (result.status === 'done')
           await persist(id, requestId, content, result.answer || '');
@@ -501,7 +699,7 @@ export async function createChat(
           `${scope}:${id}`,
           approvalId,
           decision,
-          provider,
+          () => provider(id),
           signal,
           (tx) => acceptInput(tx, id, false),
         );
@@ -517,8 +715,11 @@ export async function createChat(
     for (const controller of retentionControllers) controller.abort();
   }
   return {
+    chatgpt,
     settings,
     saveSettings,
+    saveBranding,
+    saveConversationSettings,
     disconnect,
     list,
     listPage,

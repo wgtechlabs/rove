@@ -7,7 +7,7 @@ import {
 import { HttpError } from './auth.js';
 
 export function createSecrets(secret: string) {
-  // Preserve the existing model-key derivation so saved provider keys still open.
+  // The same local secret protects ChatGPT OAuth credentials and integration secrets.
   const key = createHash('sha256')
     .update('rove:model-key:v1:')
     .update(secret)
@@ -40,7 +40,7 @@ export function createSecrets(secret: string) {
       } catch {
         throw new HttpError(
           503,
-          'The saved credential cannot be opened. Save a new credential in settings.',
+          'A saved credential cannot be opened. Reconnect the account or save the credential again.',
         );
       }
     },

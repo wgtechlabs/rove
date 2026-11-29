@@ -154,6 +154,7 @@ export async function createAgent(config: RuntimeConfig, tools: AgentTools) {
     signal: AbortSignal,
     initial = false,
     onAccepted?: (tx: Sql) => Promise<void>,
+    onText?: (delta: string) => void,
   ) {
     if (run.status === 'waiting' || run.status === 'done') return run;
     const available = (await tools.tools(run.scope, signal)).filter((tool) =>
@@ -163,6 +164,7 @@ export async function createAgent(config: RuntimeConfig, tools: AgentTools) {
     const instructions = await tools.instructions(run.scope);
     await state.assertOwned();
     signal.throwIfAborted();
+    const modelTools = run.steps < 6 ? available : [];
     const result = await complete(
       {
         ...provider,
@@ -172,7 +174,8 @@ export async function createAgent(config: RuntimeConfig, tools: AgentTools) {
       },
       run.history,
       signal,
-      run.steps < 6 ? available : [],
+      modelTools,
+      modelTools.length ? undefined : onText,
     );
     if (result.call) {
       const definition = available.find(
@@ -345,6 +348,7 @@ export async function createAgent(config: RuntimeConfig, tools: AgentTools) {
       provider: ProviderSettings,
       signal: AbortSignal,
       onAccepted?: (tx: Sql) => Promise<void>,
+      onText?: (delta: string) => void,
     ) {
       const previous = await read(id);
       if (
@@ -379,6 +383,7 @@ export async function createAgent(config: RuntimeConfig, tools: AgentTools) {
         signal,
         !previous,
         previous ? undefined : onAccepted,
+        onText,
       );
     },
     async decide(
