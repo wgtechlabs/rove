@@ -20,8 +20,9 @@ supplies the knowledge, policies and workflows.
 > Offline User Plugin tools, dashboard actions and pages are implemented.
 > Live Railway containment and template installation still need validation.
 > Installable channels currently support a signed JSON protocol; provider-specific plugins are separate work.
-> ChatGPT subscription sign-in powers local model requests; provider credentials
-> are configured separately.
+> Docker Compose runs Rove with PostgreSQL and Redis for local use. ChatGPT
+> subscription sign-in is the only built-in model provider; integration
+> credentials for Slack, GitHub, MCP servers and plugins are configured separately.
 
 [Quick start](#quick-start) · [Railway](#deploy-on-railway) ·
 [Provider setup](#provider-setup) · [Development](#development)
@@ -32,7 +33,8 @@ supplies the knowledge, policies and workflows.
 | --- | --- |
 | Web interface with Rove’s cyan identity | Available |
 | Protected first-admin setup, sign-in and account recovery | Available |
-| PostgreSQL storage, pgvector readiness, Redis runtime state and Docker configuration | Available |
+| Docker Compose stack for Rove, PostgreSQL 18 with pgvector, and Redis 8.2 | Available |
+| PostgreSQL storage, pgvector readiness and Redis runtime state | Available |
 | AI web chat with saved conversations, archive and retention | Available |
 | ChatGPT subscription sign-in for local model requests | Preview; local-only |
 | Provider, model and reasoning defaults with per-chat overrides | Available |
@@ -45,7 +47,8 @@ supplies the knowledge, policies and workflows.
 | Railway Sandbox execution | Implemented with per-call isolation checks; live compatibility unverified |
 
 The MVP starts with one company and one administrator per deployment. Web setup
-requires no Slack or integration credentials. Connect ChatGPT before chat can use a model. A Rove CLI, Discord and Telegram are outside the MVP. See
+requires no Slack or integration credentials. Connect ChatGPT before chat can
+use a model. A Rove CLI, Discord and Telegram are outside the MVP. See
 [PRODUCT.md](PRODUCT.md) for the product direction.
 
 ## Quick start
