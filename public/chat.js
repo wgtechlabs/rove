@@ -281,7 +281,7 @@ export function mountChat(main, admin, api, expire, signout) {
     brandName = config.brandName || 'Rove';
     agentName = config.agentName || 'Rove';
     brandLogo = config.brandLogo || '';
-    find('#manage-open').lastChild.textContent = `Customize ${agentName}`;
+    find('#manage-open').lastChild.textContent = 'Customize';
     find('#message-label').textContent = `Message ${agentName}`;
     find('#message').placeholder = `Ask ${agentName} anything…`;
     const wordmark = document.querySelector('.wordmark');
