@@ -339,6 +339,11 @@ export async function createChat(
       return settings();
     });
   }
+  function completeChatGPTSignIn(params: URLSearchParams) {
+    return work({ kind: 'settings' }, (signal) =>
+      chatgpt.completeSignIn(params, signal),
+    );
+  }
   async function listPage(
     scope = 'web',
     options: {
@@ -721,6 +726,7 @@ export async function createChat(
     saveBranding,
     saveConversationSettings,
     disconnect,
+    completeChatGPTSignIn,
     list,
     listPage,
     archive,

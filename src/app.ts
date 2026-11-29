@@ -210,7 +210,7 @@ export async function createApplication(
     if (request.method === 'GET' && path === '/auth/callback') {
       const target = new URL('/', config.baseURL);
       try {
-        await chat.chatgpt.completeSignIn(url.searchParams);
+        await chat.completeChatGPTSignIn(url.searchParams);
         target.searchParams.set('chatgpt', 'connected');
       } catch {
         target.searchParams.set('chatgpt', 'failed');

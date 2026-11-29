@@ -101,6 +101,7 @@ async function verifyIdToken(
   token: string,
   clientId: string,
   nonce: string,
+  signal: AbortSignal,
 ): Promise<{ subject: string; email: string; name: string }> {
   const parts = token.split('.');
   if (parts.length !== 3)
@@ -120,6 +121,7 @@ async function verifyIdToken(
     );
   const discoveryResponse = await openAiFetch(
     `${issuer}/.well-known/openid-configuration`,
+    { signal },
   );
   if (!discoveryResponse.ok)
     throw new HttpError(503, 'ChatGPT identity verification is unavailable.');
@@ -130,7 +132,7 @@ async function verifyIdToken(
     new URL(discovery.jwks_uri).origin !== issuer
   )
     throw new HttpError(502, 'ChatGPT identity configuration was invalid.');
-  const keyResponse = await openAiFetch(discovery.jwks_uri);
+  const keyResponse = await openAiFetch(discovery.jwks_uri, { signal });
   if (!keyResponse.ok)
     throw new HttpError(503, 'ChatGPT identity verification is unavailable.');
   const keySet = await responseJson(keyResponse);
@@ -379,7 +381,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
     return { authorizationUrl: authorization.toString() };
   }
 
-  async function completeSignIn(params: URLSearchParams) {
+  async function completeSignIn(params: URLSearchParams, signal: AbortSignal) {
     if (!callbackUrl)
       throw new HttpError(409, 'Local ChatGPT sign-in is not available.');
     const state = params.get('state') || '';
@@ -402,6 +404,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
       Number(pending.expires_at) <= Date.now()
     )
       throw new HttpError(400, 'This ChatGPT sign-in expired. Start again.');
+    signal.throwIfAborted();
     await db.run('DELETE FROM rove_chatgpt_pending WHERE singleton=1');
     if (params.has('error'))
       throw new HttpError(400, 'ChatGPT sign-in was cancelled.');
@@ -427,6 +430,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
       !/^[a-zA-Z0-9_-]+$/.test(clientId)
     )
       throw new HttpError(400, 'ChatGPT did not register this Rove host.');
+    signal.throwIfAborted();
     if (pending.client_id === 'dynamic_agent_client')
       await db.run('UPDATE rove_chatgpt SET client_id=$1 WHERE singleton=1', [
         clientId,
@@ -443,6 +447,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: form,
+      signal,
     });
     const body = await responseJson(response);
     if (!response.ok)
@@ -468,6 +473,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
       body.id_token,
       clientId,
       pending.nonce,
+      signal,
     );
     const current = await row();
     if (current?.subject && current.subject !== identity.subject)
@@ -475,6 +481,7 @@ export async function createChatGPT(config: RuntimeConfig, db: Database) {
         409,
         'Disconnect the current ChatGPT account before connecting another one.',
       );
+    signal.throwIfAborted();
     await db.run(
       `UPDATE rove_chatgpt SET client_id=$1,subject=$2,email=$3,name=$4,id_token=$5,
         access_token=$6,refresh_token=$7,expires_at=$8,scopes=$9
