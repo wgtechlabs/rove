@@ -70,6 +70,7 @@ export async function createChat(
   async function work<T>(
     metadata: TurnMetadata,
     action: (signal: AbortSignal) => Promise<T>,
+    externalSignal?: AbortSignal,
   ): Promise<T> {
     if (stopping)
       throw new ChatBusyError(
@@ -84,7 +85,13 @@ export async function createChat(
         );
       active = new AbortController();
       try {
-        return await action(AbortSignal.any([ownership, active.signal]));
+        return await action(
+          AbortSignal.any(
+            externalSignal
+              ? [ownership, active.signal, externalSignal]
+              : [ownership, active.signal],
+          ),
+        );
       } finally {
         active = undefined;
       }
@@ -581,6 +588,7 @@ export async function createChat(
     body: Record<string, unknown>,
     scope = 'web',
     onText?: (delta: string) => void,
+    requestSignal?: AbortSignal,
   ) {
     const content = textField(body, 'content', 1, 4000).trim();
     const requestId = textField(body, 'requestId', 36, 36);
@@ -646,6 +654,7 @@ export async function createChat(
           await persist(id, requestId, content, result.answer || '');
         return get(id, scope);
       },
+      requestSignal,
     );
   }
   function requestAction(id: string, body: Record<string, unknown>) {

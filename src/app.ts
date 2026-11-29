@@ -160,9 +160,13 @@ export async function createApplication(
   }
   const json = (body: unknown, status = 200) => Response.json(body, { status });
   function eventStream(
-    run: (onText: (delta: string) => void) => Promise<unknown>,
+    run: (
+      onText: (delta: string) => void,
+      signal: AbortSignal,
+    ) => Promise<unknown>,
   ) {
     const encoder = new TextEncoder();
+    const abortController = new AbortController();
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -176,9 +180,13 @@ export async function createApplication(
             );
           } catch {
             cancelled = true;
+            abortController.abort();
           }
         };
-        void run((delta) => write('delta', { text: delta }))
+        void run(
+          (delta) => write('delta', { text: delta }),
+          abortController.signal,
+        )
           .then((result) => write('done', result))
           .catch((error) => {
             if (!(error instanceof HttpError))
@@ -197,6 +205,7 @@ export async function createApplication(
       },
       cancel() {
         cancelled = true;
+        abortController.abort();
       },
     });
     return new Response(body, {
@@ -396,12 +405,13 @@ export async function createApplication(
       const messageConversationId = messageRoute?.[1];
       if (messageConversationId) {
         if (request.headers.get('accept')?.includes('text/event-stream'))
-          return eventStream((onText) =>
+          return eventStream((onText, signal) =>
             chat.send(
               messageConversationId,
               body as Record<string, unknown>,
               'web',
               onText,
+              signal,
             ),
           );
         return json(
