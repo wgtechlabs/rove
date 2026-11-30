@@ -1,4 +1,7 @@
 import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { createApplication, requestBodyLimit } from './app.js';
 import { readConfig } from './config.js';
 import { MAX_CHANNEL_BODY } from './plugin-channel.js';
@@ -57,7 +60,20 @@ const server = createServer(async (incoming, outgoing) => {
     });
     if (response.headers.getSetCookie().length)
       outgoing.setHeader('set-cookie', response.headers.getSetCookie());
-    outgoing.end(Buffer.from(await response.arrayBuffer()));
+    if (!response.body) {
+      outgoing.end();
+      return;
+    }
+    if (response.headers.get('content-type')?.startsWith('text/event-stream'))
+      outgoing.flushHeaders();
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body as unknown as NodeReadableStream),
+        outgoing,
+      );
+    } catch {
+      if (!outgoing.destroyed) outgoing.destroy();
+    }
   } catch {
     outgoing.writeHead(500, { 'Content-Type': 'application/json' });
     outgoing.end(
@@ -67,8 +83,15 @@ const server = createServer(async (incoming, outgoing) => {
 });
 server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
-server.listen(port, '0.0.0.0', () =>
-  console.log(`Rove is listening on port ${port}.`),
+server.listen(port, () => console.log(`Rove is listening on port ${port}.`));
+app.ownershipLost.addEventListener(
+  'abort',
+  () => {
+    console.error('Rove lost Redis ownership; exiting for automatic restart.');
+    server.close(() => process.exit(1));
+    setTimeout(() => process.exit(1), 5_000).unref();
+  },
+  { once: true },
 );
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

@@ -9,7 +9,9 @@ import { Client, Pool } from 'pg';
 import { createApplication } from '../src/app.js';
 import { HttpError } from '../src/auth.js';
 import { createChannels } from '../src/channels.js';
+import { createDatabase } from '../src/database.js';
 import { MAX_SLACK_BODY } from '../src/slack.js';
+import { connectChatGPTTestAccount } from './chatgpt-fixture.js';
 import { testConfig, testRuntime } from './storage.js';
 
 const nativeFetch = globalThis.fetch;
@@ -76,7 +78,7 @@ function event(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 async function until(predicate: () => boolean | Promise<boolean>) {
-  for (let n = 0; n < 100; n++) {
+  for (let n = 0; n < 400; n++) {
     if (await predicate()) return;
     await delay(25);
   }
@@ -524,21 +526,40 @@ test('real application routes a signed Slack event through shared chat without e
         posts.push(JSON.parse(String(init.body)));
         return Response.json({ ok: true, ts: '1001.000001' });
       }
-      assert.equal(String(url), 'https://provider.example/v1/chat/completions');
-      modelCalls++;
-      return Response.json({
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: 'Shared runtime test answer.',
+      if (String(url) === 'https://api.openai.com/v1/models')
+        return Response.json({
+          models: [
+            {
+              slug: 'fake-model',
+              display_name: 'Fake model',
+              visibility: 'list',
             },
-          },
-        ],
+          ],
+        });
+      assert.equal(String(url), 'https://api.openai.com/v1/responses');
+      modelCalls++;
+      const event = JSON.stringify({
+        type: 'response.completed',
+        response: {
+          output: [
+            {
+              type: 'message',
+              content: [
+                { type: 'output_text', text: 'Shared runtime test answer.' },
+              ],
+            },
+          ],
+        },
+      });
+      return new Response(`event: response.completed\ndata: ${event}\n\n`, {
+        headers: { 'content-type': 'text/event-stream' },
       });
     },
   );
   app = await createApplication(config);
+  const database = await createDatabase(config.databaseURL);
+  t.after(() => database.close());
+  await connectChatGPTTestAccount({ ...config, db: database });
   const account = {
     name: 'Local admin',
     email: 'admin@example.com',
@@ -565,10 +586,10 @@ test('real application routes a signed Slack event through shared chat without e
   assert.equal(
     (
       await admin('/api/admin/settings', {
-        baseURL: 'https://provider.example/v1',
+        provider: 'chatgpt',
         model: 'fake-model',
+        reasoning: 'medium',
         systemPrompt: 'Company test instructions.',
-        apiKey: 'fake-model-key',
       })
     ).status,
     200,

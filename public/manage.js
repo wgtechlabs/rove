@@ -2,7 +2,15 @@ import { renderPluginPages } from './plugin-pages.js';
 import { renderPlugins } from './plugins.js';
 
 // User-controlled values only enter textContent or form controls.
-export function mountManage(root, api, run, back, requestAction, onError) {
+export function mountManage(
+  root,
+  api,
+  run,
+  back,
+  requestAction,
+  onError,
+  agentName = 'Rove',
+) {
   let section = 'skills';
   let state;
   let alive = true;
@@ -18,7 +26,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
     slack: 'Slack',
     github: 'GitHub & AIPs',
   };
-  root.innerHTML = `<div class="settings-heading"><div><h1 tabindex="-1">Customize Rove</h1><p class="description">Teach your workflow. Connect only what your company needs.</p></div><button type="button" class="secondary" id="manage-back">Back to chat</button></div><nav class="manage-nav" aria-label="Configuration"></nav><p id="manage-status" class="hint" role="status"></p><div id="manage-content"></div>`;
+  root.innerHTML = `<div class="settings-heading"><div><h1 tabindex="-1">Customize ${agentName}</h1><p class="description">Teach your workflow. Connect only what your company needs.</p></div><button type="button" class="secondary" id="manage-back">Back to chat</button></div><nav class="manage-nav" aria-label="Configuration"></nav><p id="manage-status" class="hint" role="status"></p><div id="manage-content"></div>`;
   root.querySelector('#manage-back').onclick = back;
   const content = root.querySelector('#manage-content');
   const nav = root.querySelector('nav');
@@ -189,8 +197,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
   }
   function renderCollection() {
     const descriptions = {
-      skills:
-        'Teach Rove your language, processes, and expectations. Start with a short, specific workflow.',
+      skills: `Teach ${agentName} your language, processes, and expectations. Start with a short, specific workflow.`,
       servers:
         'Connect remote MCP servers, discover their tools, then approve each proposed call in its conversation.',
       bundles:
@@ -208,7 +215,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
       content.append(
         node(
           'p',
-          'Nothing added yet. Rove starts with your instructions and grows with your company.',
+          `Nothing added yet. ${agentName} starts with your instructions and grows with your company.`,
           'hint',
         ),
       );
@@ -274,7 +281,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
   function renderSlack() {
     intro(
       'Slack',
-      'Keep web chat available while Rove joins selected Slack conversations. Only the people and channels you allow can use it.',
+      `Keep web chat available while ${agentName} joins selected Slack conversations. Only the people and channels you allow can use it.`,
     );
     if (state.health?.state === 'failed')
       content.append(node('p', state.health.message, 'error'));
@@ -326,7 +333,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
       'Allowed channel IDs',
       'text',
       state.allowedChannels.join(', '),
-      'Channel messages must mention Rove. Shared external channels are excluded.',
+      'Channel messages must mention the connected bot. Shared external channels are excluded.',
     );
     const admins = field(
       form,
@@ -359,7 +366,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
       node(
         'p',
         state.configured
-          ? 'Credentials saved. Verify event subscriptions and send Rove a mention in an allowed channel.'
+          ? 'Credentials saved. Verify event subscriptions and mention the connected bot in an allowed channel.'
           : 'Slack is not connected. Web chat works independently.',
         'hint',
       ),
@@ -373,7 +380,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
     const steps = node('ol', null, 'aip-steps');
     for (const text of [
       'Discuss a workflow improvement in web chat or Slack.',
-      'Review the draft and ask Rove to revise it in that conversation.',
+      `Review the draft and ask ${agentName} to revise it in that conversation.`,
       'Approve a separate action to open a draft GitHub pull request.',
       'Approve the exact final revision, pass repository checks, and merge in GitHub.',
       'Publish a verified immutable release, then approve its activation separately in the original conversation.',
@@ -420,7 +427,7 @@ export function mountManage(root, api, run, back, requestAction, onError) {
       node(
         'p',
         state.configured
-          ? 'Connection saved. Ask Rove to draft an AIP in a conversation.'
+          ? `Connection saved. Ask ${agentName} to draft an AIP in a conversation.`
           : 'Connect a company repository to enable AIP tools.',
         'hint',
       ),

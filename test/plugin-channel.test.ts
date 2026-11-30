@@ -15,6 +15,7 @@ import {
   channelSpec,
   createPluginChannels,
 } from '../src/plugin-channel.js';
+import { installChatGPTTestProvider } from './chatgpt-fixture.js';
 import { testRuntime } from './storage.js';
 
 const origin = 'https://rove.example';
@@ -121,7 +122,7 @@ async function fixture(
     if (request.url === '/v1/chat/completions') {
       modelCalls++;
       await blockedModel;
-      assert.equal(request.headers.authorization, 'Bearer fake-model-key');
+      assert.equal(request.headers.authorization, 'Bearer dummy-model-key');
       if (modelTools && body.messages.at(-1)?.role !== 'tool') {
         response.end(
           JSON.stringify({
@@ -270,12 +271,14 @@ async function fixture(
         },
       })
     : undefined;
-  await actualChat?.saveSettings({
-    baseURL: `${providerURL}/v1`,
-    model: 'local-model',
-    apiKey: 'fake-model-key',
-    systemPrompt: '',
-  });
+  if (actualChat) {
+    const chatgpt = await installChatGPTTestProvider(
+      t,
+      config,
+      `${providerURL}/v1/chat/completions`,
+    );
+    await actualChat.saveSettings({ ...chatgpt.settings, systemPrompt: '' });
+  }
   const makeGateway = () =>
     createPluginChannels(config, actualChat || fakeChat, async (id) =>
       snapshots.get(id),
