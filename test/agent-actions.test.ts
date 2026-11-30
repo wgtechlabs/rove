@@ -14,6 +14,7 @@ import {
   openRuntime,
   type RuntimeConfig,
 } from '../src/runtime.js';
+import { installChatGPTTestProvider } from './chatgpt-fixture.js';
 import { testConfig, testRuntime } from './storage.js';
 
 const action: ToolDefinition = {
@@ -204,12 +205,10 @@ test('dashboard actions share durable approval and execute once without model co
   body.arguments.text = 'Changed after request';
   await f.restart();
   const db = f.config.db;
-  await db.run('INSERT INTO rove_model VALUES(1,$1,$2,$3,$4)', [
-    'http://localhost:1/v1',
-    'unusable',
-    '',
-    'corrupt-credential',
-  ]);
+  await db.run(
+    'UPDATE rove_model SET provider=$1,model=$2,reasoning=$3,system_prompt=$4 WHERE singleton=1',
+    ['http://localhost:1/v1', 'unusable', '', 'corrupt-credential'],
+  );
   const approval = {
     approvalId: waiting.pending?.id,
     decision: 'approve',
@@ -455,9 +454,13 @@ test('model calls see default tools and workflow steps while dashboard-only acti
   );
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
+  const chatgpt = await installChatGPTTestProvider(
+    t,
+    f.config,
+    `http://127.0.0.1:${address.port}/v1/chat/completions`,
+  );
   await f.chat.saveSettings({
-    baseURL: `http://127.0.0.1:${address.port}/v1`,
-    apiKey: 'dummy-key',
+    ...chatgpt.settings,
     model: 'fixture',
     systemPrompt: '',
   });

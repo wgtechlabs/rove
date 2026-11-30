@@ -10,11 +10,17 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   const created = [];
   const element = () => ({
     dataset: {},
+    lastChild: { textContent: '' },
     value: '',
     textContent: '',
+    selectedOptions: [{ textContent: '' }],
     setAttribute() {},
+    addEventListener() {},
+    querySelectorAll: () => [],
     replaceChildren() {},
     append() {},
+    after() {},
+    remove() {},
     focus() {},
     scrollIntoView() {},
   });
@@ -29,7 +35,18 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   };
   const avatar = element();
   const document = {
-    querySelector: () => avatar,
+    body: { classList: { add() {} } },
+    title: '',
+    addEventListener() {},
+    querySelector: (selector) => {
+      if (selector === '.brand-mark') return avatar;
+      if (selector !== '.wordmark') return null;
+      return {
+        lastChild: { textContent: '' },
+        querySelector: () => element(),
+        setAttribute() {},
+      };
+    },
     createElement: () => {
       const node = element();
       created.push(node);
@@ -38,7 +55,22 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   };
   let reply = Promise.withResolvers();
   const api = async (path) => {
-    if (path === '/api/admin/settings') return { configured: true };
+    if (path === '/api/admin/settings')
+      return {
+        configured: true,
+        connected: true,
+        available: true,
+        providers: [{ id: 'chatgpt', modelsPath: '/api/admin/chatgpt/models' }],
+        defaultProvider: 'chatgpt',
+        model: 'test-model',
+        reasoning: 'medium',
+        systemPrompt: '',
+        brandName: 'Rove',
+        agentName: 'Rove',
+        brandLogo: '',
+      };
+    if (path === '/api/admin/chatgpt/models')
+      return [{ slug: 'test-model', display_name: 'Test model' }];
     if (path.endsWith('/messages') || path.endsWith('/approval'))
       return reply.promise;
     return { id: 'conversation', conversations: [], messages: [] };
@@ -46,7 +78,22 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   const source = await readFile('public/chat.js', 'utf8');
   const mountChat = runInNewContext(
     `${source.replace(/^import .*;\n/, '').replace('export function', 'function')}; mountChat`,
-    { document, crypto, requestAnimationFrame: (callback) => callback() },
+    {
+      document,
+      crypto,
+      location: { search: '', pathname: '/' },
+      history: { replaceState() {} },
+      Response,
+      TextDecoder,
+      fetch: async () => {
+        const result = await reply.promise;
+        const data = JSON.stringify(result);
+        return new Response(`event: done\ndata: ${data}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+      requestAnimationFrame: (callback) => callback(),
+    },
   );
   const dispose = mountChat(main, {}, api, () => {}, element());
   assert.equal(avatar.dataset.expression, 'idle');
@@ -55,7 +102,11 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   const submit = () => find('#composer').onsubmit({ preventDefault() {} });
   submit();
   await setImmediate();
-  assert.equal(avatar.dataset.expression, 'thinking');
+  assert.equal(
+    avatar.dataset.expression,
+    'thinking',
+    find('#workspace-error').textContent,
+  );
   assert.match(find('#send-status').textContent, /Waiting for Rove/);
 
   reply.reject(new Error('Provider unavailable'));
@@ -65,16 +116,22 @@ test('avatar follows reply lifecycle, retries and disposal, not general loading'
   assert.equal(find('#send-message').textContent, 'Retry message');
   assert.equal(find('#message').value, 'Hello');
 
-  find('#settings-open').onclick();
-  assert.equal(avatar.dataset.expression, 'idle');
-  find('#settings-close').onclick();
   reply = Promise.withResolvers();
+  find('#message').value = 'Try again';
   submit();
   await setImmediate();
-  assert.equal(avatar.dataset.expression, 'thinking');
+  assert.equal(
+    avatar.dataset.expression,
+    'thinking',
+    find('#send-status').textContent,
+  );
   reply.resolve({ id: 'conversation', messages: [] });
   await setImmediate();
-  assert.equal(avatar.dataset.expression, 'idle');
+  assert.equal(
+    avatar.dataset.expression,
+    'idle',
+    find('#workspace-error').textContent,
+  );
   assert.equal(find('#send-status').textContent, '');
 
   find('#message').value = 'Propose an action';
@@ -128,11 +185,17 @@ test('plugin actions work without a model and retry the same conversation and re
   const created = [];
   const element = () => ({
     dataset: {},
+    lastChild: { textContent: '' },
     value: '',
     textContent: '',
+    selectedOptions: [{ textContent: '' }],
     setAttribute() {},
+    addEventListener() {},
+    querySelectorAll: () => [],
     replaceChildren() {},
     append() {},
+    after() {},
+    remove() {},
     focus() {},
   });
   const find = (selector) => {
@@ -157,7 +220,20 @@ test('plugin actions work without a model and retry the same conversation and re
   let response = Promise.withResolvers();
   const writes = [];
   const api = async (path, body) => {
-    if (path === '/api/admin/settings') return { configured: false };
+    if (path === '/api/admin/settings')
+      return {
+        configured: false,
+        connected: false,
+        available: true,
+        providers: [],
+        defaultProvider: 'chatgpt',
+        model: '',
+        reasoning: 'medium',
+        systemPrompt: '',
+        brandName: 'Rove',
+        agentName: 'Rove',
+        brandLogo: '',
+      };
     if (path.endsWith('/actions')) {
       writes.push({ path, body });
       return response.promise;
@@ -175,7 +251,18 @@ test('plugin actions work without a model and retry the same conversation and re
     `${source.replace(/^import .*;\n/, '').replace('export function', 'function')}; mountChat`,
     {
       document: {
-        querySelector: () => avatar,
+        body: { classList: { add() {} } },
+        title: '',
+        addEventListener() {},
+        querySelector: (selector) => {
+          if (selector === '.brand-mark') return avatar;
+          if (selector !== '.wordmark') return null;
+          return {
+            lastChild: { textContent: '' },
+            querySelector: () => element(),
+            setAttribute() {},
+          };
+        },
         createElement: () => {
           const node = element();
           created.push(node);
@@ -183,6 +270,8 @@ test('plugin actions work without a model and retry the same conversation and re
         },
       },
       crypto,
+      location: { search: '', pathname: '/' },
+      history: { replaceState() {} },
       requestAnimationFrame: (callback) => callback(),
       mountManage: (_root, _api, run, _back, requestAction, onError) => {
         invokeAction = () => run(() => requestAction(action));

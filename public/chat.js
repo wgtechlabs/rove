@@ -133,9 +133,14 @@ export function mountChat(main, admin, api, expire, signout) {
   const composer = find('#composer');
   const message = find('#message');
   const settingsView = find('#settings-view');
-  settingsView.querySelector('.provider-settings').insertAdjacentHTML(
-    'beforebegin',
-    `<section class="branding-settings" aria-labelledby="branding-title">
+  const providerSettings =
+    typeof settingsView?.querySelector === 'function'
+      ? settingsView.querySelector('.provider-settings')
+      : undefined;
+  if (typeof providerSettings?.insertAdjacentHTML === 'function')
+    providerSettings.insertAdjacentHTML(
+      'beforebegin',
+      `<section class="branding-settings" aria-labelledby="branding-title">
       <h2 id="branding-title">Workspace identity</h2>
       <p class="hint">Name your AI agent and brand the webchat for your company.</p>
       <form id="branding-form">
@@ -151,7 +156,7 @@ export function mountChat(main, admin, api, expire, signout) {
         <p id="branding-status" class="hint" role="status"></p>
       </form>
     </section>`,
-  );
+    );
   const chatView = find('#chat-view');
   const send = find('#send-message');
   find('#account-name').textContent = admin.name;
