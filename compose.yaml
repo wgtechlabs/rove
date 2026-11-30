@@ -42,7 +42,6 @@ services:
       retries: 20
   rove:
     build: .
-    profiles: [app]
     environment:
       ROVE_URL: ${ROVE_URL:-http://localhost:3000}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}

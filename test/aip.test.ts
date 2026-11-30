@@ -8,6 +8,7 @@ import { createExtensions } from '../src/extensions.js';
 import { parsePackage } from '../src/plugin-manifest.js';
 import { createPlugins } from '../src/plugins.js';
 import type { RuntimeConfig } from '../src/runtime.js';
+import { installChatGPTTestProvider } from './chatgpt-fixture.js';
 import { testRuntime } from './storage.js';
 
 const githubSettings = {
@@ -903,10 +904,14 @@ test('conversation approvals activate a real immutable plugin and cannot be bypa
     );
     const address = provider.address();
     assert.ok(address && typeof address !== 'string');
+    const chatgpt = await installChatGPTTestProvider(
+      t,
+      f.config,
+      `http://127.0.0.1:${address.port}/v1/chat/completions`,
+    );
     await chat.saveSettings({
-      baseURL: `http://127.0.0.1:${address.port}/v1`,
+      ...chatgpt.settings,
       model: 'controlled-model',
-      apiKey: 'dummy-model-key',
       systemPrompt: '',
     });
     await service.saveSettings(githubSettings);
@@ -935,7 +940,7 @@ test('conversation approvals activate a real immutable plugin and cannot be bypa
     }
     await assert.rejects(
       propose('stage', oversizedDraft),
-      /model provider did not return a text answer/,
+      /must fit within 16 KB/,
     );
     assert.equal((await service.list(scope)).length, 0);
     assert.equal(f.calls.length, 0);

@@ -4,10 +4,11 @@ import { createServer, type ServerResponse } from 'node:http';
 import { type TestContext, test } from 'node:test';
 import { createApplication } from '../src/app.js';
 import { createDatabase } from '../src/database.js';
+import { installChatGPTTestProvider } from './chatgpt-fixture.js';
 import { testConfig } from './storage.js';
 
 const origin = 'https://rove.example';
-const apiKey = 'local-test-provider-key-never-a-real-credential';
+const apiKey = 'dummy-model-key';
 const account = {
   name: 'Chat admin',
   email: 'admin@example.com',
@@ -76,12 +77,13 @@ async function fixture(t: TestContext) {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const settings = {
-    baseURL: `http://127.0.0.1:${address.port}/v1`,
-    model: 'local-model',
-    systemPrompt: 'Answer using the company handbook.',
-    apiKey,
-  };
+  const testDatabase = await createDatabase(config.databaseURL);
+  t.after(() => testDatabase.close());
+  const chatgpt = await installChatGPTTestProvider(
+    t,
+    { ...config, db: testDatabase },
+    `http://127.0.0.1:${address.port}/v1/chat/completions`,
+  );
   assert.equal((await app.fetch(request('/api/setup', account))).status, 201);
   const login = await app.fetch(request('/api/auth/sign-in/email', account));
   assert.equal(login.status, 200);
@@ -97,7 +99,10 @@ async function fixture(t: TestContext) {
     raw: (input: Request) => app.fetch(input),
     cookie,
     config,
-    settings,
+    settings: chatgpt.settings,
+    chatgpt,
+    effectiveSystemPrompt: `${chatgpt.settings.systemPrompt}\n\nThe assistant's name is "Rove". Use that name when referring to yourself.`,
+    providerURL: `http://127.0.0.1:${address.port}/v1`,
     calls,
     provider,
     async restart() {
@@ -113,7 +118,7 @@ async function fixture(t: TestContext) {
   };
 }
 
-test('chat routes require an administrator and same-origin writes; settings protect the key', async (t) => {
+test('chat routes require an administrator and same-origin writes; ChatGPT credentials stay private', async (t) => {
   const f = await fixture(t);
   const conversation = await f.conversation();
   for (const [path, body] of [
@@ -142,22 +147,22 @@ test('chat routes require an administrator and same-origin writes; settings prot
   );
   const saved = await f.fetch('/api/admin/settings', f.settings);
   assert.equal(saved.status, 200);
-  const expected = {
-    baseURL: f.settings.baseURL,
-    model: f.settings.model,
-    systemPrompt: f.settings.systemPrompt,
-    configured: true,
-  };
-  assert.deepEqual(await saved.json(), expected);
-  assert.deepEqual(
-    await (await f.fetch('/api/admin/settings')).json(),
-    expected,
+  const savedSettings = await saved.json();
+  assert.equal(savedSettings.configured, true);
+  assert.equal(savedSettings.model, f.settings.model);
+  assert.equal(savedSettings.systemPrompt, f.settings.systemPrompt);
+  assert.equal(savedSettings.defaultProvider, 'chatgpt');
+  assert.equal(savedSettings.email, 'test@example.com');
+  assert.equal(JSON.stringify(savedSettings).includes(apiKey), false);
+  assert.equal(
+    (await (await f.fetch('/api/admin/settings')).json()).configured,
+    true,
   );
   const db = await createDatabase(f.config.databaseURL);
   try {
-    const row = await db.get('SELECT * FROM rove_model', []);
-    assert.ok(row?.api_key);
-    assert.notEqual(row.api_key, apiKey);
+    const row = await db.get('SELECT * FROM rove_chatgpt', []);
+    assert.ok(row?.access_token);
+    assert.notEqual(row.access_token, apiKey);
     assert.equal(JSON.stringify(row).includes(apiKey), false);
   } finally {
     await db.close();
@@ -166,30 +171,21 @@ test('chat routes require an administrator and same-origin writes; settings prot
     (
       await f.fetch('/api/admin/settings', {
         ...f.settings,
-        baseURL: `${f.settings.baseURL}/another-provider`,
-        apiKey: '',
+        provider: 'ollama',
       })
     ).status,
     400,
   );
-  for (const baseURL of [
-    'invalid',
-    'http://provider.example/v1',
-    'ftp://127.0.0.1/v1',
-    'https://name:password@provider.example/v1',
-    'https://provider.example/v1?key=secret',
-    'https://provider.example/v1#fragment',
-  ]) {
-    assert.equal(
-      (await f.fetch('/api/admin/settings', { ...f.settings, baseURL })).status,
-      400,
-      baseURL,
-    );
-  }
-  assert.deepEqual(
-    await (await f.fetch('/api/admin/settings')).json(),
-    expected,
+  assert.equal(
+    (
+      await f.fetch('/api/admin/settings', {
+        ...f.settings,
+        model: 'not-listed',
+      })
+    ).status,
+    400,
   );
+  assert.equal((await f.fetch('/api/admin/settings')).status, 200);
   for (const message of [
     { content: '', requestId: randomUUID() },
     { content: '   ', requestId: randomUUID() },
@@ -222,7 +218,7 @@ test('maximum-length Unicode and JSON-escaped messages reach the provider intact
     assert.deepEqual(f.calls.at(-1)?.body, {
       model: f.settings.model,
       messages: [
-        { role: 'system', content: f.settings.systemPrompt },
+        { role: 'system', content: f.effectiveSystemPrompt },
         { role: 'user', content },
       ],
       stream: false,
@@ -232,7 +228,7 @@ test('maximum-length Unicode and JSON-escaped messages reach the provider intact
   assert.equal(f.calls.length, 2);
 });
 
-test('real Chat Completions requests preserve history, retries and settings across restart', async (t) => {
+test('ChatGPT-backed chat preserves history, retries and settings across restart', async (t) => {
   const f = await fixture(t);
   const conversation = await f.conversation();
   const message = {
@@ -260,7 +256,7 @@ test('real Chat Completions requests preserve history, retries and settings acro
     body: {
       model: 'local-model',
       messages: [
-        { role: 'system', content: f.settings.systemPrompt },
+        { role: 'system', content: f.effectiveSystemPrompt },
         { role: 'user', content: message.content },
       ],
       stream: false,
@@ -296,7 +292,6 @@ test('real Chat Completions requests preserve history, retries and settings acro
   const changed = await f.fetch('/api/admin/settings', {
     ...f.settings,
     model: 'updated-local-model',
-    apiKey: '',
   });
   assert.equal(changed.status, 200);
   const second = await f.fetch(`${conversation}/messages`, {
@@ -310,7 +305,7 @@ test('real Chat Completions requests preserve history, retries and settings acro
   assert.deepEqual(f.calls[1]?.body, {
     model: 'updated-local-model',
     messages: [
-      { role: 'system', content: f.settings.systemPrompt },
+      { role: 'system', content: f.effectiveSystemPrompt },
       ...firstConversation.messages,
       { role: 'user', content: 'And who approves it?' },
     ],
@@ -381,7 +376,7 @@ test('provider errors leave no half-exchange and the same request can safely ret
     f.provider.respond = (response) => {
       response.writeHead(failure.status, {
         'content-type': 'application/json',
-        location: `${f.settings.baseURL}/must-not-receive-key`,
+        location: `${f.providerURL}/must-not-receive-key`,
       });
       response.end(failure.body);
     };
@@ -561,13 +556,13 @@ test('shutdown before the first message blocks provider admission until restart'
   assert.equal(f.calls.length, 1);
 });
 
-test('a corrupt saved key fails safely and replacing the key restores the same request', async (t) => {
+test('a corrupt saved ChatGPT token fails safely and reconnecting restores the same request', async (t) => {
   const f = await fixture(t);
   assert.equal((await f.fetch('/api/admin/settings', f.settings)).status, 200);
   const conversation = await f.conversation();
   const db = await createDatabase(f.config.databaseURL);
   try {
-    await db.run('UPDATE rove_model SET api_key = $1', [
+    await db.run('UPDATE rove_chatgpt SET access_token = $1', [
       'corrupted-ciphertext',
     ]);
   } finally {
@@ -579,10 +574,10 @@ test('a corrupt saved key fails safely and replacing the key restores the same r
   };
   const rejected = await f.fetch(`${conversation}/messages`, message);
   assert.equal(rejected.status, 503);
-  assert.match((await rejected.json()).message, /save a new credential/i);
+  assert.match((await rejected.json()).message, /reconnect the account/i);
   assert.deepEqual((await (await f.fetch(conversation)).json()).messages, []);
   assert.equal(f.calls.length, 0);
-  assert.equal((await f.fetch('/api/admin/settings', f.settings)).status, 200);
+  await f.chatgpt.connect();
   assert.equal(
     (await f.fetch(`${conversation}/messages`, message)).status,
     200,

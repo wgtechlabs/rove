@@ -12,10 +12,12 @@ function dom() {
       this.dataset = {};
       this.textContent = '';
       this.value = '';
+      this.selectedOptions = [{ textContent: '' }];
     }
     append(...children) {
       this.children.push(...children);
     }
+    after() {}
     prepend(child) {
       this.children.unshift(child);
     }
@@ -23,6 +25,10 @@ function dom() {
       this.children = children;
     }
     setAttribute() {}
+    addEventListener() {}
+    querySelectorAll() {
+      return [];
+    }
     focus() {
       if (!this.disabled) focused = this;
     }
@@ -779,9 +785,14 @@ test('chat archive and restore focus only after the shared runner enables the co
     dataset: {},
     value: '',
     textContent: '',
+    selectedOptions: [{ textContent: '' }],
     setAttribute() {},
+    addEventListener() {},
+    querySelectorAll: () => [],
     replaceChildren() {},
     append() {},
+    after() {},
+    remove() {},
     focus() {
       if (!this.disabled) focused = this;
     },
@@ -841,7 +852,18 @@ test('chat archive and restore focus only after the shared runner enables the co
     `${source.replace(/^import .*;\n/, '').replace('export function', 'function')}; mountChat`,
     {
       document: {
-        querySelector: () => element(),
+        body: { classList: { add() {} } },
+        title: '',
+        addEventListener() {},
+        querySelector: (selector) => {
+          if (selector === '.brand-mark') return element();
+          if (selector !== '.wordmark') return null;
+          return {
+            lastChild: { textContent: '' },
+            querySelector: () => element(),
+            setAttribute() {},
+          };
+        },
         createElement: (tag) => {
           const node = element(tag);
           created.push(node);
@@ -849,6 +871,8 @@ test('chat archive and restore focus only after the shared runner enables the co
         },
       },
       crypto,
+      location: { search: '', pathname: '/' },
+      history: { replaceState() {} },
       requestAnimationFrame: (callback) => frames.push(callback),
     },
   );

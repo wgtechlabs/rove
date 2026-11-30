@@ -13,6 +13,7 @@ import {
   openRuntime,
   type RuntimeConfig,
 } from '../src/runtime.js';
+import { installChatGPTTestProvider } from './chatgpt-fixture.js';
 import { testConfig } from './storage.js';
 
 const definition = {
@@ -100,10 +101,13 @@ async function fixture(t: TestContext) {
   };
   chat = await createChat(config, tools);
   open = true;
+  const chatgpt = await installChatGPTTestProvider(
+    t,
+    config,
+    `http://127.0.0.1:${address.port}/v1/chat/completions`,
+  );
   await chat.saveSettings({
-    baseURL: `http://127.0.0.1:${address.port}/v1`,
-    apiKey: 'dummy-model-key',
-    model: 'local-model',
+    ...chatgpt.settings,
     systemPrompt: 'Answer in plain English.',
   });
   t.after(async () => {
@@ -253,7 +257,7 @@ test('model continuation failure and restart never replay an approved tool call'
       approvalId: waiting.pending.id,
       decision: 'approve',
     }),
-    /provider/,
+    /ChatGPT/,
   );
   assert.equal(f.executions.length, 1);
   assert.equal((await f.chat.get(conversation.id)).pending?.status, 'ready');
