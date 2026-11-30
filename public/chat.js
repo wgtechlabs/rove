@@ -917,9 +917,6 @@ export function mountChat(main, admin, api, expire, signout) {
             if (output) output.textContent += delta;
             else {
               renderMessages();
-              output = messages.querySelector(
-                '.message-streaming .message-content',
-              );
             }
             if (followReply) messages.scrollTop = messages.scrollHeight;
           },
