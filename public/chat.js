@@ -911,15 +911,12 @@ export function mountChat(main, admin, api, expire, signout) {
                 messages.clientHeight <
               120;
             sending.reply += delta;
-            let output = messages.querySelector(
+            const output = messages.querySelector(
               '.message-streaming .message-content',
             );
             if (output) output.textContent += delta;
             else {
               renderMessages();
-              output = messages.querySelector(
-                '.message-streaming .message-content',
-              );
             }
             if (followReply) messages.scrollTop = messages.scrollHeight;
           },
