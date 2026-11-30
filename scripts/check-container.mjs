@@ -14,7 +14,26 @@ const name = `rove-check-${suffix}`;
 const drainName = `rove-drain-${suffix}`;
 const temporary = mkdtempSync(join(tmpdir(), `${name}-`));
 const envFile = join(temporary, '.env');
+const chatGPTMock = join(temporary, 'chatgpt-mock.mjs');
 writeFileSync(envFile, '');
+writeFileSync(
+  chatGPTMock,
+  `const fetchOriginal = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input, init) => {
+  const url = String(input);
+  if (url === 'https://api.openai.com/v1/models')
+    return Response.json({ models: [{ slug: 'container-test', display_name: 'Container test', visibility: 'list' }] });
+  if (url === 'https://api.openai.com/v1/responses') {
+    const request = JSON.parse(String(init?.body));
+    const user = [...(request.input ?? [])].reverse().find(item => item.role === 'user');
+    const answer = 'Container reply: ' + String(user?.content ?? '');
+    const event = JSON.stringify({ type: 'response.completed', response: { output: [{ type: 'message', content: [{ type: 'output_text', text: answer }] }] } });
+    return new Response('event: response.completed\\ndata: ' + event + '\\n\\n', { headers: { 'content-type': 'text/event-stream' } });
+  }
+  return fetchOriginal(input, init);
+};
+`,
+);
 const origin = 'http://localhost:3000';
 const setupSecret = 'container-test-setup-secret-not-production';
 const authSecret = 'container-test-auth-secret-not-production';
@@ -86,6 +105,10 @@ async function start(setup) {
     `ROVE_URL=${origin}`,
     '-e',
     `BETTER_AUTH_SECRET=${authSecret}`,
+    '-v',
+    `${chatGPTMock}:/tmp/rove-chatgpt-mock.mjs:ro`,
+    '-e',
+    'NODE_OPTIONS=--import=/tmp/rove-chatgpt-mock.mjs',
     ...(setup ? ['-e', `ROVE_SETUP_SECRET=${setupSecret}`] : []),
     image,
   );
@@ -184,23 +207,6 @@ try {
     if (type === 'font/woff2')
       assert.equal(bytes.toString('ascii', 0, 4), 'wOF2');
   }
-  // A disposable OpenAI-compatible server inside the container exercises the image's HTTP path.
-  docker(
-    'exec',
-    '-d',
-    name,
-    'node',
-    '-e',
-    `
-    require('node:http').createServer(async (req, res) => {
-      if (req.method === 'GET') { res.end('ready'); return; }
-      let raw = ''; for await (const chunk of req) raw += chunk;
-      const input = JSON.parse(raw);
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({choices:[{message:{content:'Container reply: ' + input.messages.at(-1).content},finish_reason:'stop'}]}));
-    }).listen(4141, '127.0.0.1');
-  `,
-  );
   docker(
     'exec',
     name,
@@ -208,21 +214,28 @@ try {
     '--input-type=module',
     '-e',
     `
-    for (let i = 0; i < 50; i++) {
-      try { await fetch('http://127.0.0.1:4141'); process.exit(0); } catch {}
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    process.exit(1);
-  `,
+      import { Pool } from 'pg';
+      import { createSecrets } from './dist/src/secrets.js';
+      const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const secrets = createSecrets(process.env.BETTER_AUTH_SECRET);
+      await pool.query(
+        \`UPDATE rove_chatgpt SET client_id='container-test', subject='container-test',
+          email='container@example.com', name='Container test', access_token=$1,
+          refresh_token=$2, expires_at=$3, scopes='chatgpt.tokens.use.direct'
+          WHERE singleton=1\`,
+        [secrets.encrypt('container-test-access-token'), secrets.encrypt('container-test-refresh-token'), Date.now() + 3600000],
+      );
+      await pool.end();
+    `,
   );
   assert.equal(
     (
       await call(
         '/api/admin/settings',
         {
-          baseURL: 'http://127.0.0.1:4141/v1',
+          provider: 'chatgpt',
           model: 'container-test',
-          apiKey: 'dummy-container-key',
+          reasoning: 'medium',
           systemPrompt: 'Be concise.',
         },
         cookie,
